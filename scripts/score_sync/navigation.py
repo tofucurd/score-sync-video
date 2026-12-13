@@ -33,7 +33,7 @@ def _stage(u):
     return 1-ease(2*u),ease(2*u-1)
 
 def navigation_states(nav,sample,window=57600,*,previous_nav=None,
-                      movement_elapsed_samples=None,movement_window=81600):
+                      movement_elapsed_samples=None,movement_window=81600,previous_sample=None):
     """Return same rows/layers/ticks API with staged independent text_alpha.
 
     previous_nav: complete outgoing movement domain; optional.
@@ -48,8 +48,8 @@ def navigation_states(nav,sample,window=57600,*,previous_nav=None,
     now,i,j=_snapshot(nav,sample);old=None;old_sample=sample;u=1.;kind='steady'
     elapsed=sample if movement_elapsed_samples is None else movement_elapsed_samples
     if previous_nav is not None and 0<=elapsed<movement_window:
-        old_sample=previous_nav['range'][1]
-        old,_,_=_snapshot(previous_nav,old_sample-1)
+        old_sample=previous_nav['range'][1] if previous_sample is None else min(previous_sample,previous_nav['range'][1])
+        old,_,_=_snapshot(previous_nav,min(old_sample,previous_nav['range'][1]-1))
         u=elapsed/movement_window;kind='movement'
     else:
         parent=nav['parents'][i];children=parent['children']

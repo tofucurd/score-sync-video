@@ -38,6 +38,24 @@ def read_xml(path):
  if root.tag!='score-partwise':raise ValueError('Convert score-timewise to MusicXML score-partwise first')
  return root
 
+def instrument_families(root,staves):
+ """Group staves by the instrument-sound declarations supplied by the score.
+
+ Names can change language or include a transposition. A shared staff with
+ multiple incompatible declarations has no reliable automatic family.
+ """
+ by_part={}
+ for part in root.findall('./part-list/score-part'):
+  names={node.text.strip().lower().split('.')[0]
+         for node in part.findall('./score-instrument/instrument-sound')
+         if node.text and node.text.strip()}
+  if len(names)==1:by_part[part.get('id')]=next(iter(names))
+ groups={}
+ for st in staves:
+  name=by_part.get(st['id'].rsplit(':',1)[0])
+  if name:groups.setdefault(name,[]).append(st['id'])
+ return list(groups.values()) if len(groups)>1 else []
+
 def parse_musicxml(path,source_route=None):
  root=read_xml(path);parts=root.findall('part')
  if not parts:raise ValueError('No MusicXML parts')
@@ -87,7 +105,7 @@ def parse_musicxml(path,source_route=None):
      ties={n.get('type') for n in child.findall('tie')+child.findall('./notations/tied')}
      sid=f's-p{pi+1}-m{mi+1}-n{noteordinal}'
      child.set('id',sid)
-     ev.append(dict(id=sid,source_id=sid,measure=mi+1,staff=staff,voice=val(child,'voice','1'),q=rat(q),duration=rat(duration),pitch=midi,grace=grace,tie_start='start' in ties,tie_stop='stop' in ties,visible=child.get('print-object')!='no',is_player=child.find('cue') is None,kind=kind))
+     ev.append(dict(id=sid,source_id=sid,measure=mi+1,staff=staff,voice=val(child,'voice','1'),q=rat(q),duration=rat(duration),pitch=midi,grace=grace,fermata=child.find('./notations/fermata') is not None,tie_start='start' in ties,tie_stop='stop' in ties,headless=child.findtext('notehead')=='none',visible=child.get('print-object')!='no',is_player=child.find('cue') is None,kind=kind))
      if not chord:cursor+=duration
      extent=max(extent,q+duration,cursor)
    states.append(entry_state)
@@ -151,6 +169,15 @@ def engraving_musicxml(xml):
  root=ET.fromstring(xml)
  for direction in root.findall('.//direction'):
   for voice in list(direction.findall('voice')):direction.remove(voice)
+ # Some MusicXML writers store SMuFL signs as private-use text. Convert
+ # only an entire, unambiguous dynamic to an equivalent native glyph.
+ signs={chr(0xe520):'p',chr(0xe521):'m',chr(0xe522):'f',chr(0xe523):'r',chr(0xe524):'s',chr(0xe525):'z'}
+ for word in root.findall('.//direction-type/words'):
+  raw=(word.text or '').strip()
+  if not raw or not all(c in signs for c in raw):continue
+  dyn=''.join(signs[c] for c in raw)
+  if dyn not in {'p','pp','ppp','pppp','ppppp','pppppp','f','ff','fff','ffff','fffff','ffffff','sf','sfp','sfz','mp','mf','fp','rfz'}:continue
+  word.tag='dynamics';word.text=None;word.attrib.pop('font-family',None);ET.SubElement(word,dyn)
  for dynamic in root.findall('.//direction-type/dynamics'):
   if dynamic.get('parentheses')!='yes':continue
   dynamic.attrib.pop('parentheses')
@@ -165,13 +192,35 @@ def prepare_score(movement,out_dir):
  import verovio
  from pypdf import PdfReader
  out=Path(out_dir);out.mkdir(parents=True,exist_ok=True)
- pdf=Path(movement['pdf'])
- if not pdf.is_file():raise ValueError(f'Original PDF missing: {pdf}')
- reader=PdfReader(str(pdf));s,xml=parse_musicxml(movement['score'],movement.get('source_route'))
- s['pdf']=dict(path=str(pdf),sha256=hashlib.sha256(pdf.read_bytes()).hexdigest(),pages=len(reader.pages),review='pending',discrepancies=[])
+ s,xml=parse_musicxml(movement['score'],movement.get('source_route'))
+ if movement.get('score_authority')=='musicxml':
+  s['authority']='musicxml'
+ else:
+  pdf=Path(movement['pdf'])
+  if not pdf.is_file():raise ValueError(f'Original PDF missing: {pdf}')
+  reader=PdfReader(str(pdf))
+  s['pdf']=dict(path=str(pdf),sha256=hashlib.sha256(pdf.read_bytes()).hexdigest(),pages=len(reader.pages),review='pending',discrepancies=[])
+ from .score_prior import marks
+ source=read_xml(movement['score'])
+ s['tempo_prior']=marks(source,s)
+ s['staff_families']=instrument_families(source,s['staves'])
+ del source
  s['source_sha256']=hashlib.sha256(Path(movement['score']).read_bytes()).hexdigest()
  tk=verovio.toolkit();tk.setOptions(dict(inputFrom='musicxml',xmlIdSeed=314159265,breaks='none',condense='none',header='none',footer='none',svgViewBox=True,pageWidth=60000,pageHeight=60000,adjustPageHeight=True,systemMaxPerPage=1,minLastJustification=0,spacingStaff=10))
- engraving=engraving_musicxml(xml)
+ projection_xml=xml
+ if movement.get('project_unpaired_extenders'):
+  from .dashes import projected_extenders
+  projection_xml,extenders=projected_extenders(xml)
+  (out/'engraving-unpaired-extenders.json').write_text(json.dumps(extenders,indent=2))
+ engraving=engraving_musicxml(projection_xml)
+ if movement.get('hide_analysis_lyrics'):
+  tree=ET.fromstring(engraving);removed=0
+  for note in tree.iter('note'):
+   for lyric in list(note.findall('lyric')):
+    if lyric.get('color','').upper()=='#FF0000':
+     note.remove(lyric);removed+=1
+  s['hidden_analysis_lyrics']=removed
+  engraving=ET.tostring(tree,encoding='unicode')
  if movement.get('engraving_overrides'):
   from .engraving_overrides import apply_engraving_overrides
   engraving,projection=apply_engraving_overrides(engraving,movement['engraving_overrides'],s['source_sha256'])
@@ -179,7 +228,7 @@ def prepare_score(movement,out_dir):
  (out/'engraving.musicxml').write_text(engraving)
  if not tk.loadData(engraving):raise ValueError('Verovio could not load normalized MusicXML')
  from .dashes import restore_dashes
- repaired_mei,dash_report=restore_dashes(xml,tk.getMEI(),s)
+ repaired_mei,dash_report=restore_dashes(projection_xml,tk.getMEI(),s)
  from .keys import restore_staff_keys
  repaired_mei,key_report=restore_staff_keys(xml,repaired_mei,s)
  if dash_report or key_report:
@@ -243,6 +292,14 @@ def prepare_score(movement,out_dir):
  for e in s['events']:
   if not e['visible']:continue
   node=ids.get(e['id']);xy=_xy(node) if node is not None else None
+  if xy is None and e.get('headless'):
+   # Keep an intentionally absent head absent. Bind its stem if present.
+   stem=node.find(".//"+SVG+"path") if node is not None else None
+   match=re.search(r'M\s*([-\d.]+)[, ]+([-\d.]+)',stem.get('d','')) if stem is not None else None
+   if match:xy=tuple(float(v) for v in match.groups())
+   else:
+    e['visible']=False
+    continue
   if xy is None:missing.append(e['id']);continue
   dx,dy=offset(node);notes.append(dict(id=e['id'],svg_id=e['id'],x=xy[0]+dx,y=xy[1]+dy,staff=e['staff'],storage_staff=storage.get(e['id'],e['staff'])))
  if missing:raise ValueError(f'Native note binding incomplete ({len(missing)}): {missing[:8]}')

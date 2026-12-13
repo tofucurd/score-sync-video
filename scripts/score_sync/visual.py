@@ -73,6 +73,17 @@ def font_css(text):
   out.append(f'@font-face{{font-family:Han; font-weight:{weight};src:url(data:font/otf;base64,{base64.b64encode(b.getvalue()).decode()})}}')
  return ''.join(out)
 
+def apply_releases(notes,events,limits):
+ """Stop a displayed chord at a measured release. Never move the next attack."""
+ for at,second in limits:
+  if not math.isfinite(second):raise ValueError('Invalid release')
+  rows=[n for n in notes if abs(q(events[n['id']]['q'])-at)<1e-9]
+  spans={(n['staff'],n['end']) for n in rows if n['start']<second<n['end']}
+  if not spans:raise ValueError(f'No held note for measured release at {at}')
+  for n in notes:
+   if (n['staff'],n['end']) in spans and n['start']<second and q(events[n['id']]['q'])<=at:
+    n['end']=second
+
 def bundle(cfg,movement_dir):
  d=Path(movement_dir);score=read(d/'score.json');geo=read(d/'geometry.json');a=read(d/'alignment.json');audio=read(d/'audio.json')
  if (d/'labels.json').exists():
@@ -103,9 +114,21 @@ def bundle(cfg,movement_dir):
   e=ev.get(n['id'])
   if e is None or e.get('kind')=='rest' or e.get('visible') is False or not e.get('is_player',True):continue
   notes.append({**n,'start':n['range'][0]/rate,'end':n['range'][1]/rate,'staff':e['staff'],'color':PALETTE.get(assignments.get(n['id'],'main'),PALETTE['main'])})
+ movement_index=next((i for i,m in enumerate(cfg.get('movements',[])) if m['id']==d.name),None)
+ movement=cfg['movements'][movement_index] if movement_index is not None else {}
+ apply_releases(notes,ev,movement.get('display_releases',[]))
+ if movement.get('park_before_first_attack') and notes:
+  initial=min(n['start'] for n in notes)
+  path=curve
+  curve=lambda seconds:path(np.maximum(initial,seconds))
  deps=geo.get('staff_dependencies',[{'staves':st.get('dependencies',[st['id']])} for st in geo['staves']])+[{'staves':c['staves']} for c in geo.get('controls',[]) if len(c['staves'])>1]
  cohorts=[]
- for sec in cohort_sections(structure):
+ zones=cohort_sections(structure)
+ automatic=cfg.get('settings',{}).get('ink_aware_layout') and 'cohort_sections' not in structure
+ if automatic:
+  from .staff_motion import layout_sections,retain_short_solos
+  zones=layout_sections(zones,score['measures'],time_at)
+ for sec in zones:
   start=time_at(sec['start_q']);end=time_at(sec['end_q']);active={n['staff'] for n in notes if n['start']<end and n['end']>start}
   # Dependency closure keeps the native storage staff of cross-staff engraving.
   changed=True
@@ -116,16 +139,28 @@ def bundle(cfg,movement_dir):
     if rows&active:active|=rows
    changed=len(active)!=before
   cohorts.append({'start':start,'end':end,'staves':sorted(active)})
+ if automatic:cohorts=retain_short_solos(cohorts)
  if not any(c['staves'] for c in cohorts):raise ValueError('No sounding staff belongs to reviewed structure sections')
  movement_titles=[m.get('title',m['id']) for m in cfg.get('movements',[])]
  movement_labels=[cfg['movements'][i].get('label') or (match.group(0) if (match:=re.match(r'第[一二三四五六七八九十百零〇两0-9IVXLCDM]+乐章',title)) else f'第{roman(i+1)}乐章') for i,title in enumerate(movement_titles)]
- movement_index=next((i for i,m in enumerate(cfg.get('movements',[])) if m['id']==d.name),None)
  labels=json.dumps(cfg.get('work',{}),ensure_ascii=False)+json.dumps(movement_titles+movement_labels,ensure_ascii=False)+json.dumps(structure,ensure_ascii=False)+json.dumps(geo['staves'],ensure_ascii=False)+'曲谱同步0123456789IVXLCDM'+(d/'score.svg').read_text()
  from .presentation_layers import load_layers
  layers,layer_text=load_layers(d,geo)
- labels+=layer_text
+ labels+=layer_text+json.dumps(movement.get('chapters',[]),ensure_ascii=False)
  result={**layers,'navigation_data':build_navigation(sections,time_at,a['samples'],rate),'score':score,'geometry':geo,'alignment':a,'audio':audio,'sections':[{**sec,'start_seconds':time_at(sec['start_q']),'children':[{**ch,'start_seconds':time_at(ch['start_q'])} for ch in sec.get('children',[])]} for sec in sections],'cohorts':cohorts,'notes':notes,'svg':(d/'score.svg').read_text(),'fonts':font_css(labels),'work':cfg.get('work',{}),'curve':curve,'time_at':time_at,'duration':a['samples']/rate,'axis':axis,'movement_title':movement_titles[movement_index] if movement_index is not None else d.name,'movement_label':movement_labels[movement_index] if movement_index is not None else ''}
+ if cfg.get('settings',{}).get('ink_aware_layout'):
+  from .staff_motion import prepare
+  from .ink_layout import compile_layout
+  if not (d/'staff-ink.json').is_file():raise ValueError(f'{d.name}: run measure-ink on the current score before preflight')
+  families=structure.get('staff_families',score.get('staff_families',[]))
+  result['_ink_layout']=compile_layout(prepare(geo,cohorts,settle=.90),geo,read(d/'staff-ink.json'),families,curve,result['duration'],result['svg'],cfg['settings'].get('max_staff_height_px'))
+ elif cfg.get('settings',{}).get('smooth_staff_layout'):
+  from .staff_motion import prepare
+  result['_staff_motion']=prepare(geo,cohorts)
  result['leading_grace_camera']=camera_review
+ if movement.get('chapters'):
+  from .attacca import split
+  result['continuous_chapters']=split(movement,a,result['navigation_data'])
  if 'guide_payload' in result:
   from .guide import attach_routing_references
   attach_routing_references(result['guide_payload'],lambda t:frame_state(result,t))
@@ -138,8 +173,18 @@ def frame_state(b,t,with_navigation=True):
   a['_render_points']=np.asarray(a['points'],dtype=float);a['_render_starts']=np.asarray([n['start'] for n in b['notes']]);a['_render_ends']=np.asarray([n['end'] for n in b['notes']])
  pp=a['_render_points'];at=float(np.interp(t*rate,pp[:,0],pp[:,1]));indices=np.flatnonzero((a['_render_starts']<t)&(a['_render_ends']>t))
  active={n['id']:{'weight':w,'color':n['color']} for i in indices if (n:=b['notes'][i]) and (w:=note_envelope(t,n['start'],n['end']))>0}
- state={'seconds':t,'q':at,'x':float(b['curve'](min(t,b['alignment']['points'][-1][0]/rate))),'weights':cohort_weights(b['cohorts'],t),'highlights':active,'progress':t/b['duration'] if b['duration'] else 0}
- if with_navigation:state['navigation']=render_navigation(navigation_states(b['navigation_data'],round(t*rate),window=round(.6*rate)))
+ state={'seconds':t,'q':at,'x':float(b['curve'](min(t,b['alignment']['points'][-1][0]/rate))),'weights':{},'highlights':active,'progress':t/b['duration'] if b['duration'] else 0}
+ if b.get('_ink_layout'):
+  from .ink_layout import project
+  state['weights'],state['scale_ceiling'],state['staff_y']=project(b['_ink_layout'],t)
+ elif b.get('_staff_motion'):
+  from .staff_motion import project
+  state['weights'],state['scale_ceiling']=project(b['_staff_motion'],t)
+ else:state['weights']=cohort_weights(b['cohorts'],t)
+ from .attacca import current
+ extra,rows=current(b,round(t*rate),with_navigation)
+ state.update(extra)
+ if with_navigation:state['navigation']=render_navigation(rows)
  return state
 
 def renderer_for_spec(spec,mode='video'):
@@ -168,16 +213,43 @@ def run_browser(spec,output,mode='video'):
     process.wait()
    raise
 
+def preview_state(b,seconds,opening):
+ from .entrance import apply_opening
+ offset=opening['prefix_seconds'] if opening else 0.
+ state=frame_state(b,max(0.,seconds-offset))
+ return apply_opening(b,state,seconds,opening)
+
+def first_entrance(cfg,d):
+ from .entrance import opening_policy
+ return opening_policy(cfg) if Path(d).name==cfg.get('movements',[{}])[0].get('id') else None
+
 def render_clip(project_cfg,movement_dir,output,start_seconds=0,duration=30,height=360,silent=False):
  b=bundle(project_cfg,movement_dir);fps=project_cfg.get('settings',{}).get('fps',60)
- duration=min(duration,b['duration']-start_seconds)
+ opening=first_entrance(project_cfg,movement_dir)
+ duration=min(duration,b['duration']+(opening['prefix_seconds'] if opening else 0)-start_seconds)
  if duration<=0:raise ValueError('Requested clip outside recording')
- frames=math.ceil(duration*fps);spec={k:v for k,v in b.items() if k not in ('curve','time_at','score','alignment','audio','notes')}
- spec.update({'frames':[frame_state(b,start_seconds+i/fps) for i in range(frames)],'height':height,'width':round(height*16/9),'fps':fps,'start_seconds':start_seconds,'duration':duration,'audio':str(Path(movement_dir)/'audio.wav'),'bits':b['audio'].get('bits',24),'silent':silent,'final':height>=2160})
- run_browser(spec,output);return Path(output)
+ frames=math.ceil(duration*fps);spec={k:v for k,v in b.items() if k not in ('curve','time_at','score','alignment','audio','notes','_staff_motion','_ink_layout')}
+ spec.update({'frames':[preview_state(b,start_seconds+i/fps,opening) for i in range(frames)],'height':height,'width':round(height*16/9),'fps':fps,'start_seconds':start_seconds,'duration':duration,'audio':str(Path(movement_dir)/'audio.wav'),'bits':b['audio'].get('bits',24),'silent':silent,'final':height>=2160})
+ if opening and opening['prefix_frames'] and not silent:
+  import soundfile as sf
+  import numpy as np
+  from .entrance import prefix_bytes
+  source=spec['audio'];rate=b['audio']['sample_rate'];channels=b['audio']['channels']
+  prefix=prefix_bytes(source,opening,rate,channels,spec['bits'])
+  with tempfile.TemporaryDirectory(prefix='score-entrance-') as tmp:
+   spec['audio']=str(Path(tmp)/'audio.wav')
+   with sf.SoundFile(source) as reader,sf.SoundFile(spec['audio'],'w',samplerate=rate,channels=channels,subtype=reader.subtype) as writer:
+    writer.write(np.frombuffer(prefix,dtype='<i4').reshape(-1,channels))
+    remaining=math.ceil((start_seconds+duration)*rate)
+    for block in reader.blocks(blocksize=65536,dtype='int32',always_2d=True):
+     writer.write(block[:remaining]);remaining-=len(block)
+     if remaining<=0:break
+   run_browser(spec,output)
+ else:run_browser(spec,output)
+ return Path(output)
 
 def render_frame(project_cfg,movement_dir,output,seconds=0,height=2160):
- b=bundle(project_cfg,movement_dir);spec={k:v for k,v in b.items() if k not in ('curve','time_at','score','alignment','audio','notes')};spec.update({'frames':[frame_state(b,seconds)],'height':height,'width':round(height*16/9)})
+ b=bundle(project_cfg,movement_dir);spec={k:v for k,v in b.items() if k not in ('curve','time_at','score','alignment','audio','notes','_staff_motion','_ink_layout')};spec.update({'frames':[preview_state(b,seconds,first_entrance(project_cfg,movement_dir))],'height':height,'width':round(height*16/9)})
  run_browser(spec,output,'frame');return Path(output)
 
 def build_covers(project_cfg,movement_dir,out_dir):
@@ -195,17 +267,21 @@ def movement_handoff(t,boundary,first_onset):
  text_out=1-smooth(2*elapsed/.85);text_in=smooth(2*elapsed/.85-1)
  return {'start':start,'end':end,'out_opacity':1-out,'out_offset':-48*out,'in_opacity':incoming,'in_offset':48*(1-incoming),'nav':nav,'nav_text_out':text_out,'nav_text_in':text_in,'nav_dy_out':-10*(1-text_out),'nav_dy_in':10*(1-text_in)}
 
-def render_program(project_cfg,movement_dirs,output,start_frame,frame_count,height=2160,silent=True):
+def program_spec(project_cfg,movement_dirs,start_frame,frame_count,height=2160,silent=True,shared_cache=None):
  """Render global frame interval; movement boundaries never rounded to frames."""
  fps=project_cfg.get('settings',{}).get('fps',60);timeline=project_cfg['_timeline'];cache={};scenes=[];scene_index={};frames=[]
  dirs={Path(d).name:Path(d) for d in movement_dirs}
  def obtain(i):
   if i not in cache:
-   item=timeline[i];cache[i]=bundle(project_cfg,item.get('dir',dirs[item['id']]))
-   scene_index[i]=len(scenes);scenes.append({k:v for k,v in cache[i].items() if k not in ('curve','time_at','score','alignment','audio','notes')})
+   item=timeline[i];cache[i]=shared_cache[i] if shared_cache is not None and i in shared_cache else bundle(project_cfg,item.get('dir',dirs[item['id']]))
+   if shared_cache is not None:shared_cache[i]=cache[i]
+   scene_index[i]=len(scenes);scenes.append({k:v for k,v in cache[i].items() if k not in ('curve','time_at','score','alignment','audio','notes','_staff_motion','_ink_layout')})
   return cache[i]
+ from .entrance import apply_opening
+ opening=timeline[0].get('opening')
+ prefix=opening['prefix_seconds'] if opening else 0.
  for f in range(start_frame,start_frame+frame_count):
-  t=f/fps;i=max(j for j,m in enumerate(timeline) if t>=m['start_seconds']);local=t-timeline[i]['start_seconds'];b=obtain(i);actors=[]
+  t=f/fps;i=max(j for j,m in enumerate(timeline) if t>=m['start_seconds']);local=max(0.,t-timeline[i]['start_seconds']-(prefix if i==0 else 0.));b=obtain(i);actors=[]
   handoff=None
   for j in (i,i+1):
    if not 0<j<len(timeline):continue
@@ -216,20 +292,28 @@ def render_program(project_cfg,movement_dirs,output,start_frame,frame_count,heig
    if state is not None:handoff=(j,state);break
   if handoff is not None:
    j,h=handoff;old=obtain(j-1);new=obtain(j)
-   old_time=min(old['duration']-1/fps,max(0,t-timeline[j-1]['start_seconds']))
+   old_time=min(old['duration']-1/fps,max(0,t-timeline[j-1]['start_seconds']-(prefix if j==1 else 0.)))
    new_time=max(0,t-timeline[j]['start_seconds']);old_state=frame_state(old,old_time,False);new_state=frame_state(new,new_time,False)
    if t<timeline[j]['start_seconds']:new_state['highlights']={}
    actors.append({'scene':scene_index[j-1],'state':old_state,'opacity':h['out_opacity'],'offset':h['out_offset'],'nav_opacity':1-h['nav'],'nav_text_opacity':h['nav_text_out'],'nav_dy':h['nav_dy_out'],'title_opacity':h['out_opacity']})
    actors.append({'scene':scene_index[j],'state':new_state,'opacity':h['in_opacity'],'offset':h['in_offset'],'nav_opacity':h['nav'],'nav_text_opacity':h['nav_text_in'],'nav_dy':h['nav_dy_in'],'title_opacity':h['in_opacity']})
-  else:actors.append({'scene':scene_index[i],'state':frame_state(b,local,False),'opacity':1.,'offset':0.,'nav_opacity':1.,'title_opacity':1.})
+  else:
+   state=frame_state(b,local,False)
+   if i==0:apply_opening(b,state,t,opening)
+   actors.append({'scene':scene_index[i],'state':state,'opacity':1.,'offset':0.,'nav_opacity':1.,'title_opacity':1.})
   if handoff is not None:
    rate=new['alignment']['sample_rate']
-   nav_rows=navigation_states(new['navigation_data'],round((t-timeline[j]['start_seconds'])*rate),window=round(.6*rate),previous_nav=old['navigation_data'],movement_elapsed_samples=round((t-h['start'])*rate),movement_window=round(.85*rate))
+   nav_rows=navigation_states(new.get('continuous_chapters',[new['navigation_data']])[0],round((t-timeline[j]['start_seconds'])*rate),window=round(.6*rate),previous_nav=old.get('continuous_chapters',[old['navigation_data']])[-1],movement_elapsed_samples=round((t-h['start'])*rate),movement_window=round(.85*rate))
   else:
-   rate=b['alignment']['sample_rate'];nav_rows=navigation_states(b['navigation_data'],round(local*rate),window=round(.6*rate))
+   from .attacca import current
+   rate=b['alignment']['sample_rate'];_,nav_rows=current(b,round(local*rate),True)
   frames.append({'actors':actors,'navigation':render_navigation(nav_rows)})
  spec={'scenes':scenes,'frames':frames,'height':height,'width':round(height*16/9),'fps':fps,'start_seconds':start_frame/fps,'duration':frame_count/fps,'silent':silent,'final':height>=2160}
  if not silent:raise ValueError('Program chunks must be silent; mux one continuous PCM stream after global assembly')
+ return spec
+
+def render_program(project_cfg,movement_dirs,output,start_frame,frame_count,height=2160,silent=True):
+ spec=program_spec(project_cfg,movement_dirs,start_frame,frame_count,height,silent)
  run_browser(spec,output);return Path(output)
 
 

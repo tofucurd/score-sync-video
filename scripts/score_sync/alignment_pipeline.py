@@ -467,7 +467,7 @@ def audit_alignment(score, alignment, ts, rise, lo, baseline=None):
     return rows,summary
 
 
-def refine_movement(out_dir, *, source_path=None, constraints=None, config=None, output_path=None):
+def refine_movement(out_dir, *, source_path=None, constraints=None, config=None, output_path=None, performance=False):
     """Run portable candidate generation; default output never overwrites approved alignment.
 
     ``constraints`` is a reviewed list or {source_sha256, rows}; ``source_path``
@@ -515,26 +515,35 @@ def refine_movement(out_dir, *, source_path=None, constraints=None, config=None,
         features=dict(zip(names,extract_features(master,out,audio['channels'],lo,hi)))
         np.savez_compressed(cache,**features)
         keyfile.write_text(json.dumps({'key':key,'rebuildable':True}))
-    if config.get('use_existing_guide'):
-        # Duplicate q represents initial silence/tail dwell. Keep onset-side time.
-        points={float(q):float(t)/audio['sample_rate'] for t,q in baseline['points'] if q<qvalue(score['total_q'])}
-        gq=np.array(sorted(points));gt=np.array([points[q] for q in gq])
-        coarse={'method':'existing recording-bound clock used only as broad candidate guide','reviewed':False}
+    if performance:
+        from .performance import estimate
+        if baseline is not None:raise ValueError('Performance alignment uses independent routes, not a legacy guide')
+        initial=None
+        qs,tt,chain,qdense,corrected,parameters,coarse=estimate(out,score,features,lo,hi,reviewed,config,master)
     else:
-        gq,gt,coarse=register_coarse_guide(score,features,lo,hi,int(config.get('coarse_max_axis',2000)))
-    guide_constraints=dict(reviewed);initial=None
-    if not config.get('use_existing_guide'):
-        initial=initial_attack_candidate(score,features,lo,float(config.get('initial_search_seconds',10.)))
-        if initial and initial['q'] not in guide_constraints:
-            guide_constraints[initial['q']]=initial
-    qdense,tdense,parameters=dense_sequence(score,features,lo,hi,gq,gt,guide_constraints,config)
-    corrected=correct_guide(qdense,tdense,reviewed)
-    qs,tt,chain=refine_attack_chain(score['events'],features['ts'],features['rise'],lo,qdense,corrected,reviewed,config)
+        if config.get('use_existing_guide'):
+            # Duplicate q represents initial silence/tail dwell. Keep onset-side time.
+            points={float(q):float(t)/audio['sample_rate'] for t,q in baseline['points'] if q<qvalue(score['total_q'])}
+            gq=np.array(sorted(points));gt=np.array([points[q] for q in gq])
+            coarse={'method':'existing recording-bound clock used only as broad candidate guide','reviewed':False}
+        else:
+            gq,gt,coarse=register_coarse_guide(score,features,lo,hi,int(config.get('coarse_max_axis',2000)))
+        guide_constraints=dict(reviewed);initial=None
+        if not config.get('use_existing_guide'):
+            initial=initial_attack_candidate(score,features,lo,float(config.get('initial_search_seconds',10.)))
+            if initial and initial['q'] not in guide_constraints:
+                guide_constraints[initial['q']]=initial
+        qdense,tdense,parameters=dense_sequence(score,features,lo,hi,gq,gt,guide_constraints,config)
+        corrected=correct_guide(qdense,tdense,reviewed)
+        qs,tt,chain=refine_attack_chain(score['events'],features['ts'],features['rise'],lo,qdense,corrected,reviewed,config)
     result=export_clock(score,audio,qs,tt,features['ts'],features['rms'],qdense,corrected,
                         terminal_constraint=reviewed.get(qvalue(score['total_q'])))
     result=apply_exact_constraints(result,score,reviewed)
     result['audio_source_sha256']=audio.get('source_sha256')
     result['input_binding']=input_binding
+    if performance:
+        result['method']='performed tempo prior + dual multiscale DTW + joint time and velocity Viterbi + ordered partial-onset consensus + robust continuous phrase clock'
+        result['revision_evidence']['performance']=parameters['diagnostics']
     result['parameters']={**parameters,**config,'coarse':coarse,'pitch_range':[lo,hi]}
     result['reviewed_constraints']=list(reviewed.values())
     from .refinement_graces import source_metadata,build_grace_groups,match_grace_groups,apply_grace_candidates
@@ -557,6 +566,9 @@ def refine_movement(out_dir, *, source_path=None, constraints=None, config=None,
                 grace_clock[q]=sample/audio['sample_rate']
         gqs=np.array(sorted(grace_clock));gts=np.array([grace_clock[q] for q in gqs])
         grace_rows=match_grace_groups(groups,features['ts'],features['rise'],lo,gqs,gts)
+        if performance:
+            from .ornament_clock import resolve
+            resolve(groups,grace_rows,features['ts'],features['rise'],lo,gqs,gts)
         apply_grace_candidates(result,groups,grace_rows)
     rows,summary=audit_alignment(score,result,features['ts'],features['rise'],lo,baseline)
     for row in rows:

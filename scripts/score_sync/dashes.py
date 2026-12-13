@@ -51,3 +51,57 @@ def restore_dashes(xml,mei,score):
   if opened:raise ValueError('Unclosed source dashes')
  E.register_namespace('',N[1:-1])
  return E.tostring(mr,encoding='unicode'),report
+
+def projected_extenders(xml):
+ # A few MusicXML exporters place the end of a zero-length extender before
+ # its own word. Retain the word, never attach it to a much later gesture.
+ tree=E.fromstring(xml);invalid=[];duplicates=[]
+ for p in tree.findall('part'):
+  opened={};div=F(1);stream=[]
+  for m in p.findall('measure'):
+   cursor=F(0)
+   for n in m:
+    if n.tag=='attributes':div=F(n.findtext('divisions',str(div)))
+    elif n.tag in ('backup','forward'):cursor+=(1 if n.tag=='forward' else -1)*F(n.findtext('duration'))/div
+    elif n.tag=='note' and n.find('chord') is None and n.find('grace') is None:cursor+=F(n.findtext('duration','0'))/div
+    elif n.tag=='direction':
+     for group in n.findall('direction-type'):
+      for dash in group.findall('dashes'):
+       stream.append(((int(m.get('number')),cursor+F(n.findtext('offset','0'))/div),dash.get('type')!='stop',(n.findtext('staff','1'),dash.get('number','1')),m,n,group,dash))
+  for row in sorted(stream,key=lambda item:item[:2]):
+   pos,_,key,m,n,group,dash=row
+   if dash.get('type')=='start':
+    if key in opened:invalid.append(opened[key])
+    opened[key]=row
+   elif dash.get('type')=='stop':
+    if key not in opened:invalid.append(row)
+    else:opened.pop(key)
+  invalid.extend(opened.values())
+ report=duplicates
+ for (mi,local),_,key,m,n,g,d in invalid:
+  report.append(dict(part=next(x.get('id') for x in tree.findall('part') if m in x),measure=mi,offset=str(local),staff=key[0],kind=d.get('type'),reason='no positive-length pair'))
+  g.remove(d)
+  if not len(g):n.remove(g)
+  if not n.findall('direction-type') and n.find('sound') is None:m.remove(n)
+ # Exact duplicate words in different source layers collide on import.
+ for p in tree.findall('part'):
+  div=F(1)
+  for m in p.findall('measure'):
+   seen={};cursor=F(0)
+   for n in list(m):
+    if n.tag=='attributes':div=F(n.findtext('divisions',str(div)))
+    elif n.tag in ('backup','forward'):cursor+=(1 if n.tag=='forward' else -1)*F(n.findtext('duration'))/div
+    elif n.tag=='note' and n.find('chord') is None and n.find('grace') is None:cursor+=F(n.findtext('duration','0'))/div
+    elif n.tag=='direction' and n.find('direction-type/words') is not None:
+     word=n.find('direction-type/words')
+     key=(cursor+F(n.findtext('offset','0'))/div,n.findtext('staff','1'),n.get('placement'),word.text,tuple(sorted(word.attrib.items())))
+     if key in seen:
+      previous=seen[key]
+      empty=lambda d:len(d.findall('direction-type'))==1 and len(d.find('direction-type'))==1 and d.find('sound') is None
+      if empty(previous) or empty(n):
+       victim=previous if empty(previous) else n
+       m.remove(victim)
+       duplicates.append(dict(part=p.get('id'),measure=m.get('number'),word=word.text,reason='same printed direction, staff, position and style'))
+       if victim is n:continue
+     seen[key]=n
+ return E.tostring(tree,encoding='unicode'),report

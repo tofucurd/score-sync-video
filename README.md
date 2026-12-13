@@ -14,7 +14,7 @@ An agent skill and Python/JavaScript toolkit for continuous score-synchronized v
 - 完整材料染色、紧凑纵向排版和基于实际可见性的标签/连线寿命。
 - 2160p60 HEVC 4:4:4 10-bit MOV、无损音频、内嵌章节和B站章节文本。
 - 当前作品真实谱面生成16:9和4:3封面，支持同一行的作品号排版。
-- 原生墨迹范围驱动的长符号保留、坐标正确的共享符杠/连线染色、首音前装饰音镜头与显式前导动画。
+- 原生墨迹范围驱动的长符号保留、坐标正确的共享符杠/连线染色、首音前装饰音镜头和固定的纵向展开开场。只在全片开头按首音补足时间，不改变演奏样本。
 - 审片、冻结、分块续渲、缓存清理和组件指纹。
 
 仓库只包含通用工具、样式、字体和合成测试，没有具体作品的原谱、转录、音频、成片、时间锚点或历史项目配置。
@@ -51,7 +51,7 @@ bootstrap建立仓库内`.runtime`，不改系统Python。doctor只检查环境�
 export SCORE_SYNC_CHROME=/absolute/path/to/chromium
 ```
 
-作为agent skill使用时，把仓库放进支持`SKILL.md`的技能目录，或让agent读取[SKILL.md](SKILL.md)。例如放到`~/.codex/skills/score-sync-video`后用`$score-sync-video`调用；已有同名目录时不要直接覆盖。
+将仓库放入 Agent 的技能目录后，用 `$score-sync-video` 调用。也可以直接让 Agent 读取 [SKILL.md](SKILL.md)。已有同名技能时，先检查本地改动。
 
 ## 使用
 
@@ -109,3 +109,9 @@ python3 scripts/check_package.py
 Optional vocal sidebars and native material-region coloring are bundled and wired into the renderer. See [presentation layers](references/presentation-layers.md) for full-movement inputs, the stable-layout compiler, source bindings and review limits. No work-specific lyrics, translations or theme maps are distributed.
 
 Release **1.1.0** adds an opt-in guide compiler and the production-derived guide renderer. It contains reusable algorithms, not the original work’s commentary or annotation map. The new integration has lightweight checks only; see the validation record before adopting it for a new work.
+
+## 1.3.0
+
+新项目使用[实奏对齐和连续分章](references/performance.md)。可在用户确认以 XML 为准时用 `--trust-musicxml` 初始化。保留原录音及已审时钟。
+
+普通曲谱项目默认使用[按实际字形排版](references/visual-style.md)。`prepare` 测量原生谱面，`preview` 自动识别过期测量。乐谱按编制和同一位置的记号收紧行距。程序直接读取乐器组声明，自动避免短独奏来回缩放。4K 画面中五线谱高度最多 119.27 像素。声部名、微型谱号和调号同步缩放。新项目统一[先纵向展开声部](references/native-ink-and-entrance.md)，停稳后再起奏。

@@ -6,17 +6,21 @@
 {
   "schema": 1,
   "work": {"title":"作品名称","composer":"作曲家","number":"","performer":"指挥","ensemble":"乐团"},
-  "movements": [{"id":"m1","title":"第一乐章","score":"score.mxl","pdf":"original.pdf","audio":"performance.flac"}],
+  "movements": [{"id":"m1","title":"第一乐章","alignment":{"pipeline":"performance"},"score":"score.mxl","pdf":"original.pdf","audio":"performance.flac"}],
   "output":"output",
-  "settings":{"preview_height":360,"final_height":2160,"fps":60,"chunk_seconds":30,"min_free_gib":25}
+  "settings":{"preview_height":360,"final_height":2160,"ink_aware_layout":true,"max_staff_height_px":119.27272727272728,
+    "opening":{"mode":"vertical","first_attack_seconds":2.74,"duration_seconds":2.35,"initial_phase":0.315},
+    "fps":60,"chunk_seconds":30,"min_free_gib":25}
 }
 ```
+
+新建项目使用[固定开场](native-ink-and-entrance.md)。普通项目即使省略 `ink_aware_layout` 与谱高上限，也默认启用[测量排版](visual-style.md)。`prepare` 自动测量原生记号，`preview` 校验 SVG 指纹与声部顺序，缺失或过期时补测。手动执行 `measure-ink` 可绕过缓存重新测量。显式设置 `settings.ink_aware_layout=false` 可以保留旧式排版。冻结的参考工程继续按原配置处理。
 
 可选乐章属性：`audio_range:[start_seconds,end_seconds]` 指原文件解码后的片段；`source_route:[1,2,1,2,3]` 为实际演奏的一基原始小节序号；`anchors:[[score_q,recording_seconds],...]` 为已核查的谱位（四分音符单位）与本乐章所选音频中的相对时间。anchors也可指向相对JSON文件。所有定位依据由agent产生，不让无乐理基础的用户填索引。重编源路线后必须重做对齐。
 
 每个乐章目录有 `score.json`（有理数事件）、`score.svg`/`score.mei`、`geometry.json`、`audio.json`/`audio.wav`、`alignment.json`、`alignment-evidence.jsonl.gz`。事件保留source_id与演奏occurrence；不能用“SVG中第几个音”替代身份。
 
-默认`alignment.pipeline`为`refined`；用`alignment:{"pipeline":"refined","constraints":"reviewed-times.json","config":{...}}`指定源身份绑定约束与参数，详见[对齐算法](alignment.md)。旧`anchors`转换为同谱源约束并精确锁定；重复谱位冲突须先消除。`coarse`仅为旧算法诊断入口。
+新建项目使用[实奏对齐](performance.md)，`init` 写入 `alignment.pipeline=performance`。旧配置省略该字段时沿用 `refined`。可用`alignment:{"pipeline":"refined","constraints":"reviewed-times.json","config":{...}}`指定源身份绑定约束与参数，详见[对齐算法](alignment.md)。旧`anchors`转换为同谱源约束并精确锁定；重复谱位冲突须先消除。`coarse`仅为旧算法诊断入口。
 
 `engraving_overrides`和`layout_overrides`接受相对路径或对象，分别作用于临时XML排谱和SVG文字位置，格式见[视觉规范](visual-style.md)，配置文件纳入冻结指纹。`alignment-inputs.json`绑定源谱、事件、路线、录音、样本规格及裁切区间，不能手改哈希冒充新复核。
 
@@ -56,7 +60,7 @@
 
 ## 命令顺序
 
-`init → prepare → align → agent核对/修订 → preview → 三组复核 → 用户确认 → approve → render`。
+`init → prepare → align → agent核对/修订 → preflight → preview → 三组复核 → 用户确认 → approve → render`。
 `resume`继续同一冻结版本；`status`读状态；`covers`仅重新生成封面；`clean`列缓存，`clean --apply`在交付存在时执行清理。不要在普通命令前加shell插值的未经转义用户文本。
 
 `doctor`、`profiles`、`components`无需project，分别检查环境、列出本地参考快照和组件版本。公开包没有预设快照；用`--profile-dir`指定用户自己的快照目录。`init --reference ...`按[本地快照](reference-packs.md)导入；`preflight`不调用浏览器，不生成图像/音频。同项目已授权的用户修订可用`approve --inherit`保留原授权并绑定新审核，不能从参考项目继承批准。
@@ -64,3 +68,5 @@
 ## 可选表现层
 
 每乐章工作目录中的 `vocals/{timeline,cohort-schedule,layout-schedule}.json` 与 `material-regions.json` 自动接入预览/渲染，参与冻结指纹。输入和制作方法见[表现层接口](presentation-layers.md)。
+
+[实奏对齐和连续分章](performance.md)中说明了 `score_authority`、`chapters` 和 `alignment.pipeline=performance`。

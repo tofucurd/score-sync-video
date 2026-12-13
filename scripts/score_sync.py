@@ -4,8 +4,8 @@ from pathlib import Path
 import argparse,json,sys,signal
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('command',choices=['init','prepare','align','preflight','preview','approve','render','resume','covers','status','clean','profiles','components','doctor']);p.add_argument('--project',type=Path)
-    p.add_argument('--score',action='append');p.add_argument('--pdf',action='append');p.add_argument('--audio',action='append');p.add_argument('--title',default='曲谱同步');p.add_argument('--composer',default='');p.add_argument('--statement');p.add_argument('--apply',action='store_true');p.add_argument('--reference');p.add_argument('--profile-dir',type=Path);p.add_argument('--inherit',action='store_true');a=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('command',choices=['init','prepare','measure-ink','align','preflight','preview','approve','render','resume','covers','status','clean','profiles','components','doctor']);p.add_argument('--project',type=Path)
+    p.add_argument('--trust-musicxml',action='store_true');p.add_argument('--score',action='append');p.add_argument('--pdf',action='append');p.add_argument('--audio',action='append');p.add_argument('--title',default='曲谱同步');p.add_argument('--composer',default='');p.add_argument('--statement');p.add_argument('--apply',action='store_true');p.add_argument('--reference');p.add_argument('--profile-dir',type=Path);p.add_argument('--inherit',action='store_true');a=p.parse_args()
     if a.command=='doctor':
         from score_sync.environment import check_environment
         result=check_environment();print(json.dumps(result,ensure_ascii=False,indent=2));return 0 if result['ok'] else 1
@@ -25,11 +25,14 @@ def main():
             from score_sync.profiles import restore_reference
             result=restore_reference(a.reference,a.project,scores=scores,pdfs=pdfs,audios=audios,registry=a.profile_dir)
             print(json.dumps(result,ensure_ascii=False,indent=2));return
-        if not scores or len(scores)!=len(audios) or len(pdfs) not in (1,len(scores)):raise ValueError('Provide one score/audio per movement and one PDF or one PDF per movement')
-        w.write(a.project,{'schema':1,'work':{'title':a.title,'composer':a.composer,'number':'','performer':'','ensemble':''},'output':'output','movements':[{'id':f'm{i+1}','title':f'第{i+1}乐章','score':str(Path(s).resolve()),'pdf':str(Path(pdfs[min(i,len(pdfs)-1)]).resolve()),'audio':str(Path(audios[i]).resolve())} for i,s in enumerate(scores)],'settings':{'preview_height':360,'final_height':2160,'fps':60,'chunk_seconds':30,'min_free_gib':25}});result={'project':str(a.project.resolve())}
+        if not scores or len(scores)!=len(audios) or (not a.trust_musicxml and len(pdfs) not in (1,len(scores))):raise ValueError('Provide one score/audio per movement and one PDF or one PDF per movement')
+        w.write(a.project,{'schema':1,'work':{'title':a.title,'composer':a.composer,'number':'','performer':'','ensemble':''},'output':'output','movements':[{'id':f'm{i+1}','title':f'第{i+1}乐章','score':str(Path(s).resolve()),'alignment':{'pipeline':'performance'},**({'score_authority':'musicxml'} if a.trust_musicxml else {'pdf':str(Path(pdfs[min(i,len(pdfs)-1)]).resolve())}),'audio':str(Path(audios[i]).resolve())} for i,s in enumerate(scores)],'settings':w.new_project_settings()});result={'project':str(a.project.resolve())}
     else:
         cfg=w.load_project(a.project)
         if a.command in ('prepare','align','preflight','preview'):result=getattr(w,a.command)(cfg)
+        elif a.command=='measure-ink':
+            from score_sync.ink_layout import collect
+            result=[collect(w.movement_dir(cfg,m)) for m in cfg['movements']]
         elif a.command in ('render','resume'):result=w.render(cfg)
         elif a.command=='approve':result=w.approve(cfg,a.statement,inherit=a.inherit)
         elif a.command=='clean':result=w.clean(cfg,a.apply)

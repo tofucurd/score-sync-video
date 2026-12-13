@@ -191,7 +191,7 @@ def apply_grace_candidates(alignment, groups, candidates):
             start = max(0, min(samples, round(cluster['seconds']*sr)))
             end = min(samples, max(start+1, round(cluster['end_seconds']*sr)))
             for eid in cluster['ids']:
-                index[eid].update(range=[start, end], basis='source_ordered_grace_pitch_flux_candidate',
+                index[eid].update(range=[start, end], basis=('score_pulse_and_group_pitch_flux_inference' if 'linked_groups' in row else 'source_ordered_grace_pitch_flux_candidate'),
                                  physical_attack_measured=False, grace_confidence=row['status'])
         if not row['clusters']:
             for event in group['members']:
