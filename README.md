@@ -115,3 +115,7 @@ Release **1.1.0** adds an opt-in guide compiler and the production-derived guide
 新项目使用[实奏对齐和连续分章](references/performance.md)。可在用户确认以 XML 为准时用 `--trust-musicxml` 初始化。保留原录音及已审时钟。
 
 普通曲谱项目默认使用[按实际字形排版](references/visual-style.md)。`prepare` 测量原生谱面，`preview` 自动识别过期测量。乐谱按编制和同一位置的记号收紧行距。程序直接读取乐器组声明，自动避免短独奏来回缩放。4K 画面中五线谱高度最多 119.27 像素。声部名、微型谱号和调号同步缩放。新项目统一[先纵向展开声部](references/native-ink-and-entrance.md)，停稳后再起奏。
+
+## 1.3.1
+
+[双比例封面](references/native-ink-and-entrance.md)按可见声部的位置重排左侧括号、起始线和小节线。组内连续线保持相连，组间保留原谱的断开，行间文字为连接线留出空隙。封面导出也能直接使用自动收紧行距的项目。此次更新只改封面，已有视频的时钟与排版保持不变。

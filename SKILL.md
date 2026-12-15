@@ -7,7 +7,7 @@ description: "Use when producing or revising score-synchronized videos and match
 
 从MusicXML/MXL、原谱PDF和实际录音制作连续曲谱同步视频。使用纸色、思源宋体、固定蓝游标、单列流动谱面、持续音符高亮及双层曲式导航。作品信息、演奏路线、时间、结构和颜色由当前项目决定；不附带任何作品的乐谱、录音、锚点或项目修订。原始素材只读。
 
-版本 **1.3.0**。组件及文件指纹见[清单](references/components.json)，验证范围见[记录](references/validation-results.json)，移植来源见[来源指纹](references/implementation-provenance.json)。安装条件见[README](README.md)。乐谱排版由[Verovio](https://www.verovio.org/)提供；第三方许可见[声明](THIRD_PARTY_NOTICES.md)。
+版本 **1.3.1**。组件及文件指纹见[清单](references/components.json)，验证范围见[记录](references/validation-results.json)，移植来源见[来源指纹](references/implementation-provenance.json)。安装条件见[README](README.md)。乐谱排版由[Verovio](https://www.verovio.org/)提供；第三方许可见[声明](THIRD_PARTY_NOTICES.md)。
 
 ## 环境与入口
 
@@ -43,7 +43,7 @@ description: "Use when producing or revising score-synchronized videos and match
 - 自然小段中发声过的声部及跨段延音保留。按谱面墨迹间距安排进退，声部名与谱号跟随缩放。4K 下五线谱高度上限约 119.3 像素。华彩需要保持全奏布局时，合并前后声部集合，全程锁定位置、大小及可见度。
 - 蓝色竖线固定，谱面横向流动；导赏版游标置于最上层，不被标注或连线遮挡。主色与有限材料色持续跟随音乐关系，不只按乐器换色。
 - 双层导航整体使用`navigation.py`：当前标题、居中段落标签、蓝色当前段、短竖指针、8px纸色分隔及父子/乐章过渡。宽度与指针按实际录音样本计算。
-- 字体仅用随附思源宋体，原生音乐字形保留。封面从当前作品原生谱面摘取，两比例独立选段，类别文字可选，不使用其他作品谱面装饰。
+- 字体仅用随附思源宋体，原生音乐字形保留。封面从当前作品原生谱面摘取，两比例独立选段，类别文字可选，不使用其他作品谱面装饰。按所选声部重新连接原谱括号与小节线。检查两种画幅的左右边界，避免裁断连线或将不同乐器组误连。
 - 仅排版修正用带身份、旧值及输出校验的`engraving_overrides`/`layout_overrides`。ID或几何变化时重新检查，不盲移旧坐标。
 
 最终MOV内嵌乐章名与起点，另交`B站章节.txt`和`chapters.json`。边界来自实际拼接PCM累计样本，不能用谱面速度、估计时长或帧数代替。

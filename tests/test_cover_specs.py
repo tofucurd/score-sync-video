@@ -110,3 +110,14 @@ def test_paper_layout_is_default_and_unknown_layout_is_rejected(monkeypatch):
     c['cover']['layout'] = 'unknown'
     with pytest.raises(ValueError, match='cover.layout'):
         build_cover_specs(c, cover_bundle())
+
+
+def test_cover_specs_omit_runtime_layout_objects(monkeypatch):
+    import json
+    from score_sync.covers import build_cover_specs
+    monkeypatch.setattr(visual, 'font_css', lambda _: '')
+    monkeypatch.setattr(visual, 'frame_state', lambda b, t: {'seconds': t})
+    bundle = {**cover_bundle(), '_ink_layout': object(), '_staff_motion': object()}
+    for spec in build_cover_specs(config(), bundle).values():
+        assert '_ink_layout' not in spec and '_staff_motion' not in spec
+        json.dumps(spec, allow_nan=False)

@@ -82,7 +82,8 @@ def build_cover_specs(project_cfg, bundle):
               + json.dumps(identifier or {}, ensure_ascii=False))
     fonts = visual.font_css(corpus)
     base = {k: v for k, v in bundle.items()
-            if k not in ('curve', 'time_at', 'score', 'alignment', 'audio', 'notes')}
+            if k not in ('curve', 'time_at', 'score', 'alignment', 'audio', 'notes',
+                         '_ink_layout', '_staff_motion')}
     specs = {}
     for tag, (width, height) in ASPECTS.items():
         specs[tag] = {**base, 'fonts': fonts, 'frames': [state], 'width': width,

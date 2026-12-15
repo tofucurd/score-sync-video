@@ -1,3 +1,4 @@
+import {coverRules,placeCoverSystem} from './layers/cover_system.mjs';
 import {installScoreLocators} from './layers/score_locators.mjs';
 import {openingState} from './layers/opening.mjs';
 import {installStaffSignatures} from './layers/staff_signatures.mjs';
@@ -200,8 +201,7 @@ function sceneCode(S=window.spec){
     for(const c of controls){const n=nodes.get(nativeId(c.svg_id));if(n&&c.staves.includes(st.id)&&phraseIds.has(n.closest('g.measure')?.id)&&!n.closest('g.staff'))boxes.push(bounds(n));}
     const top=Math.min(...boxes.map(b=>b.top)),bottom=Math.max(...boxes.map(b=>b.bottom));rows.push({st,top,bottom});
    }
-   defs.append(native);
-   // Match the reference's three aligned, horizontally flowing rows. Each row
+   // Lay out each staff before reflowing the native system marks. Each row
    // uses the real native score; clipping never substitutes or re-draws notes.
    const bandTop=1210,bandBottom=1933,totalNativeHeight=rows.reduce((sum,r)=>sum+r.bottom-r.top,0);
    scale=Math.min(scale,(bandBottom-bandTop-64)/totalNativeHeight);
@@ -215,6 +215,7 @@ function sceneCode(S=window.spec){
     txt(margin,st.y*scale+dy+15,st.label,wide?35:31,400,'#737C75');
     rowTop+=height+gap;
    }
+   window.placeCoverSystem({root,native,defs,el,ink,rows,rowGroups,staffs,phrase,nodes,nativeId,controls},window.coverRules);
    const line=x+(F.x-left)*scale,playhead=el('path',{d:`M${line} 1218V1937`,stroke:blue,'stroke-width':4},root);rowGroups[0].before(playhead);
    el('path',{d:`M${margin} 1960H${S.width-margin}`,stroke:'#CBD2C9','stroke-width':2},root);el('path',{d:`M${margin} 1975H${S.width-margin}`,stroke:'#DFE2D9','stroke-width':2},root);
    txt(margin,2075,words.performer_en,37,400,'#4E5B53',5);
@@ -450,6 +451,7 @@ try{
  // labels and locators keep their final scale and vertical positions.
  if(mode!=='cover')await evaluate(`window.actors.forEach(a=>{const native=a.draw;a.draw=f=>{native(f);if(f.entrance_opacity!==undefined){const alpha=Math.max(0,Math.min(1,f.entrance_opacity));for(const node of [a.scoreClip,a.labels,a.nav,a.movementCorner,a.readingLine])node.style.opacity=alpha}}});`);
  if(mode==='cover'){
+  await evaluate(`window.coverRules=${coverRules.toString()};window.placeCoverSystem=${placeCoverSystem.toString()};void 0`);
   await evaluate(`window.draw(${JSON.stringify(spec.frames[0])})`);const svg=await evaluate(`window.cover(${JSON.stringify(spec.frames[0])})`);fs.writeFileSync(out,svg);await auditFonts();
   const im=await send('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});const png=out.replace(/\.svg$/,'.png');fs.writeFileSync(png,Buffer.from(im.data,'base64'));
   const r=spawnSync('ffmpeg',['-v','error','-y','-i',png,'-q:v','2',out.replace(/\.svg$/,'.jpg')],{stdio:'inherit'});if(r.status!==0)throw Error('Cover JPG conversion failed');
